@@ -123,24 +123,39 @@ function makeHarness(records, options = {}) {
   assert.equal(weather.observedAt, '2026-08-18T12:00');
   assert.equal(weather.conditions, 'Overcast');
 
+  const exportHelpers = html.slice(
+    html.indexOf('async function getExportData()'),
+    html.indexOf('async function refreshLog()')
+  );
   const exportSource = html.slice(
-    html.indexOf("document.getElementById('export-csv').addEventListener"),
+    html.indexOf("document.getElementById('export-json').addEventListener"),
     html.indexOf('// Only refresh (and build the chart)')
   );
   const callbacks = {};
   const sheets = {};
   let csvBlob;
+  const exportCategory = { value: 'all' };
+  const exportSpecies = [
+    { sci: 'Native plantus', status: 'native' },
+    { sci: 'Foreign plantus', status: 'non-native' },
+    { sci: 'Review plantus', status: 'unknown' }
+  ];
   const exportContext = {
     document: {
-      getElementById: id => ({ addEventListener: (_event, fn) => { callbacks[id] = fn; } }),
+      getElementById: id => id === 'export-category'
+        ? exportCategory
+        : { addEventListener: (_event, fn) => { callbacks[id] = fn; } },
       createElement: () => ({ click() {} })
     },
     fetchAllRecords: async () => [
-      makeRecord('historical', { weather: { historical: true, observedAt: '2026-08-18T12:00', source: 'Open-Meteo' } }),
-      makeRecord('current', { weather: { historical: false, observedAt: '2026-11-13T10:00', source: 'Open-Meteo' } }),
-      makeRecord('none')
+      makeRecord('historical', { species: 'Native plantus', weather: { historical: true, observedAt: '2026-08-18T12:00', source: 'Open-Meteo' } }),
+      makeRecord('current', { species: 'Foreign plantus', weather: { historical: false, observedAt: '2026-11-13T10:00', source: 'Open-Meteo' } }),
+      makeRecord('none', { species: 'Review plantus' })
     ],
-    allSpecies: () => [],
+    allSpecies: () => exportSpecies,
+    normalizeSciKey: name => (name || '').toLowerCase().trim(),
+    safeStatusMeta: status => ({ cls: ['native', 'non-native'].includes(status) ? status : 'unknown' }),
+    spStatusMeta: {},
     todayStr: () => '2026-11-13',
     Blob,
     URL: { createObjectURL: blob => { csvBlob = blob; return 'blob:test'; } },
@@ -153,7 +168,16 @@ function makeHarness(records, options = {}) {
       writeFile() {}
     }
   };
+  vm.runInNewContext(exportHelpers, exportContext);
   vm.runInNewContext(exportSource, exportContext);
+  exportCategory.value = 'unknown';
+  const regionalReview = await exportContext.getExportData();
+  assert.deepEqual(regionalReview.records.map(record => record.species), ['Review plantus']);
+  assert.deepEqual(regionalReview.species.map(species => species.sci), ['Review plantus']);
+  exportCategory.value = 'non-native';
+  const nonNative = await exportContext.getExportData();
+  assert.deepEqual(nonNative.records.map(record => record.species), ['Foreign plantus']);
+  exportCategory.value = 'all';
   await callbacks['export-csv']();
   const csv = (await csvBlob.text()).split('\n').map(line => line.split(','));
   const headers = csv[0];
@@ -168,6 +192,19 @@ function makeHarness(records, options = {}) {
   assert.equal(sheets.Observations[0]['Weather Historical'], true);
   assert.equal(sheets.Observations[1]['Weather Historical'], false);
   assert.equal(sheets.Observations[2]['Weather Historical'], '');
+  exportCategory.value = 'native';
+  await callbacks['export-csv']();
+  const nativeCsv = (await csvBlob.text()).split('\n');
+  assert.equal(nativeCsv.length, 2, 'category export contains only matching observations');
+  assert.match(nativeCsv[1], /Native plantus/);
+  await callbacks['export-json']();
+  const nativeJson = JSON.parse(await csvBlob.text());
+  assert.deepEqual(nativeJson.observations.map(record => record.species), ['Native plantus']);
+  assert.deepEqual(nativeJson.speciesCompendium.map(species => species.sci), ['Native plantus']);
+  await callbacks['export-xlsx']();
+  assert.equal(sheets.Observations.length, 1);
+  assert.equal(sheets['Species Summary'].length, 1);
+  assert.equal(sheets['Species Compendium'].length, 1);
 
   const realtimeSource = html.slice(
     html.indexOf('function supabaseSubscribeRealtime()'),

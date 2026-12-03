@@ -227,6 +227,9 @@ html.dark .save-btn{color:#0F1710;}
 
 /* ---- Log & export ---- */
 .log-toolbar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;}
+.log-toolbar.export-filter{align-items:center;gap:10px;}
+.log-toolbar.export-filter label{margin:0;white-space:nowrap;}
+.log-toolbar.export-filter select{width:auto;min-width:190px;max-width:100%;}
 .log-toolbar button{flex:1; min-width:110px; padding:10px 8px; border-radius:8px; border:1px solid var(--forest-dk); background:var(--forest-dk); color:var(--bg); font-family:var(--disp); font-weight:600; font-size:11.5px; cursor:pointer;}
 html.dark .log-toolbar button{color:#0F1710;}
 .log-toolbar button.ghost{background:transparent; color:var(--forest-dk); border:1px solid var(--line);}
@@ -448,6 +451,15 @@ footer{margin-top:50px; padding:20px; border-top:1px solid var(--line); font-fam
     <div class="status-msg" id="weatherBackfillStatus" role="status" aria-live="polite" style="text-align:left;margin-bottom:14px;"></div>
     <div class="status-msg" style="text-align:left;margin-bottom:14px;">Backfill sends visit dates and coordinates to Open-Meteo for estimates at 12:00 local time. Export a JSON backup first; existing weather is not replaced.</div>
 
+    <div class="log-toolbar export-filter">
+      <label for="export-category">Export category</label>
+      <select id="export-category" aria-label="Export category">
+        <option value="all">All species</option>
+        <option value="native">Native</option>
+        <option value="non-native">Non-native</option>
+        <option value="unknown">Regional review</option>
+      </select>
+    </div>
     <div class="log-toolbar">
       <button class="xlsx" id="export-xlsx">Export Excel (.xlsx)</button>
       <button class="ghost" id="export-json">Export JSON</button>
@@ -2485,6 +2497,29 @@ document.getElementById('saveBtn').addEventListener('click', async ()=>{
 // =====================================================================
 function fournierColor(status){ return spStatusMeta[status] ? spStatusMeta[status].cls : 'unknown'; }
 
+async function getExportData() {
+  const category = document.getElementById('export-category').value;
+  const species = allSpecies();
+  const matchingSpecies = category === 'all'
+    ? species
+    : species.filter(s => safeStatusMeta(s.status).cls === category);
+  const speciesNames = new Set(matchingSpecies.map(s => normalizeSciKey(s.sci)).filter(Boolean));
+  const records = await fetchAllRecords('obs:');
+  return {
+    category,
+    species: matchingSpecies,
+    records: category === 'all'
+      ? records
+      : records.filter(r => speciesNames.has(normalizeSciKey(r.species)))
+  };
+}
+
+function exportFileName(extension, category) {
+  const suffix = { native: 'native', 'non-native': 'non_native', unknown: 'regional_review' }[category];
+  const categorySuffix = suffix ? '_' + suffix : '';
+  return 'phenology_data' + categorySuffix + '_' + todayStr() + '.' + extension;
+}
+
 async function refreshLog(){
   const records = await fetchAllRecords('obs:');
   window._records = records;
@@ -3026,14 +3061,14 @@ document.getElementById('repair-species-btn').addEventListener('click', async ()
 });
 
 document.getElementById('export-json').addEventListener('click', async ()=>{
-  const records = await fetchAllRecords('obs:');
-  const blob = new Blob([JSON.stringify({ observations: records, speciesCompendium: allSpecies() }, null, 2)], {type:'application/json'});
+  const { records, species, category } = await getExportData();
+  const blob = new Blob([JSON.stringify({ observations: records, speciesCompendium: species }, null, 2)], {type:'application/json'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = 'phenology_data_' + todayStr() + '.json'; a.click();
+  a.download = exportFileName('json', category); a.click();
 });
 
 document.getElementById('export-csv').addEventListener('click', async ()=>{
-  const records = await fetchAllRecords('obs:');
+  const { records, category } = await getExportData();
   const headers = ['visitDate','species','plotId','vegetative','flowerBud','openFlower','fruitPod','senescent','growthStage','height','observer','cooccurring','weatherSoil','notes','lat','lon','accuracy','temperatureC','humidityPct','precipitationMm','cloudCoverPct','windSpeedKmh','pressureHpa','conditions','savedAt','weatherObservedAt','weatherSource','weatherHistorical'];
   const rows = [headers.join(',')].concat(records.map(r => headers.map(h=>{
     let v;
@@ -3050,11 +3085,11 @@ document.getElementById('export-csv').addEventListener('click', async ()=>{
   }).join(',')));
   const blob = new Blob([rows.join('\n')], {type:'text/csv'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = 'phenology_data_' + todayStr() + '.csv'; a.click();
+  a.download = exportFileName('csv', category); a.click();
 });
 
 document.getElementById('export-xlsx').addEventListener('click', async ()=>{
-  const records = await fetchAllRecords('obs:');
+  const { records, species, category } = await getExportData();
   const obsRows = records.map(r=>({
     'Visit Date': r.visitDate, 'Species': r.species, 'Plot/Site ID': r.plotId,
     'Vegetative (0-4)': r.vegetative, 'Flower Bud (0-4)': r.flowerBud, 'Open Flower (0-4)': r.openFlower,
@@ -3083,7 +3118,7 @@ document.getElementById('export-xlsx').addEventListener('click', async ()=>{
     'Open-flower score at last visit': speciesMap[sp].lastFlower
   }));
 
-  const compendiumRows = allSpecies().map(s=>({
+  const compendiumRows = species.map(s=>({
     'Common name': s.common, 'Scientific name': s.sci, 'Family': s.family, 'Status': s.statusLabel,
     'Origin': s.origin, 'Field-logged (not pre-catalogued)': s.userLogged ? 'Yes' : 'No',
     'Igbo names': ((s.localNamesByLanguage && s.localNamesByLanguage.ig) || []).join('; '),
@@ -3096,7 +3131,7 @@ document.getElementById('export-xlsx').addEventListener('click', async ()=>{
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(obsRows.length?obsRows:[{Note:'No observations yet'}]), 'Observations');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows.length?summaryRows:[{Note:'No data yet'}]), 'Species Summary');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(compendiumRows), 'Species Compendium');
-  XLSX.writeFile(wb, 'phenology_data_' + todayStr() + '.xlsx');
+  XLSX.writeFile(wb, exportFileName('xlsx', category));
 });
 
 // Only refresh (and build the chart) if the Log & export tab is actually

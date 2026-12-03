@@ -72,10 +72,11 @@ configured for a team, saves quietly push up and pull down in the
 background, so a colleague's Tuesday visit shows up on your phone by
 Wednesday without anyone doing anything.
 
-**Export for analysis.** Pull the full observation log out as JSON, CSV,
-or an Excel workbook (with a species summary sheet included), ready for
-whatever comes after fieldwork — a stats package, a report, a supervisor's
-inbox.
+**Export for analysis.** Export the full observation log or choose Native,
+Non-native, or Regional review to download only matching observations and
+species as JSON, CSV, or an Excel workbook (with a species summary sheet
+included), ready for whatever comes after fieldwork — a stats package, a
+report, a supervisor's inbox.
 
 **Backfill historical weather.** In Log & export, export a JSON backup, then
 choose Backfill historical weather while online. The app updates observations
